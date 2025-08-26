@@ -17,6 +17,14 @@ display_radar.entity_name_filter (Ancien filtre substring - rétro-compat) strin
 # Scan & rendu
 display_radar.scan_radius (Rayon de scan autour du joueur, nodes) int 64 8 256
 display_radar.update_interval (Période d'actualisation, secondes) float 0.25 0.05 5
+display_radar.rotate_with_yaw (Le haut du radar suit l'orientation du joueur) bool false
+
+# Points rouges
 display_radar.dot_size_px (Taille affichée du point rouge, px) int 6 1 64
 display_radar.dot_src_px (Taille source de la texture point, px) int 8 1 512
-display_radar.rotate_with_yaw (Le haut du radar suit l'orientation du joueur) bool false
+
+# Étiquettes distance
+display_radar.show_distance_labels (Afficher la distance à côté des points) bool true
+display_radar.label_dx_px (Décalage X du label, px) int 8 -1000 1000
+display_radar.label_dy_px (Décalage Y du label, px) int -4 -1000 1000
+display_radar.label_color (Couleur du label AARRGGBB en hex/decimal) string 0xFFFFFFFF

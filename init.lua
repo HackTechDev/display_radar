@@ -1,8 +1,8 @@
 
--- display_radar — Radar HUD avec fond PNG et points rouges pour NPC
+-- display_radar — Radar HUD avec fond PNG, points rouges et distance (en nodes)
 -- Luanti/Minetest 5.13.0+ — Licence : MIT
 
--- === Réglages globaux (minetest.conf / world.mt) ===
+-- === Helpers réglages ===
 local function get_number(name, default)
     local s = minetest.settings:get(name)
     local n = tonumber(s or "")
@@ -18,7 +18,20 @@ local function get_bool(name, default)
     if s == nil then return default end
     return s
 end
+local function parse_color(value, default)
+    if not value or value == "" then return default end
+    if value:sub(1,2) == "0x" or value:sub(1,2) == "0X" then
+        local hex = value:sub(3)
+        local n = tonumber(hex, 16)
+        return n or default
+    end
+    local n = tonumber(value)
+    if n then return n end
+    local nhex = tonumber(value, 16)
+    return nhex or default
+end
 
+-- === Réglages globaux ===
 local CFG = {
     default_texture     = get_string("display_radar.default_texture", "npc_radar_bg.png"),
     default_anchor      = get_string("display_radar.default_anchor", "left"),
@@ -28,25 +41,26 @@ local CFG = {
     default_posy        = tonumber(get_string("display_radar.default_posy", "0.5")) or 0.5,
     default_margin_px   = get_number("display_radar.default_margin_px", 0),
 
-    -- Ciblage des entités à afficher sur le radar
-    entity_names        = get_string("display_radar.entity_names", "npc_wander:npc"), -- liste CSV, ex: "npc_wander:npc,my_mobs:soldier"
-    match_mode          = get_string("display_radar.match_mode", "exact"),  -- exact | substring
-    -- rétro-compat : si entity_name_filter est défini, on l'utilise en mode substring
+    entity_names        = get_string("display_radar.entity_names", "npc_wander:npc"),
+    match_mode          = get_string("display_radar.match_mode", "exact"),
     legacy_filter       = get_string("display_radar.entity_name_filter", ""),
 
     scan_radius         = get_number("display_radar.scan_radius", 64),
     update_interval     = get_number("display_radar.update_interval", 0.25),
+    rotate_with_yaw     = get_bool("display_radar.rotate_with_yaw", true),
+
     dot_size_px         = get_number("display_radar.dot_size_px", 6),
     dot_src_px          = get_number("display_radar.dot_src_px", 8),
-    rotate_with_yaw     = get_bool("display_radar.rotate_with_yaw", true),
+
+    show_distance_labels= get_bool("display_radar.show_distance_labels", true),
+    label_dx_px         = get_number("display_radar.label_dx_px", 8),
+    label_dy_px         = get_number("display_radar.label_dy_px", -4),
+    label_color         = parse_color(get_string("display_radar.label_color", "0xFFFFFFFF"), 0xFFFFFFFF),
 }
 
--- Transforme CSV en tableau nettoyé
 local function parse_csv_list(s)
     local t = {}
-    for part in string.gmatch(s or "", "([^,%s]+)") do
-        table.insert(t, part)
-    end
+    for part in string.gmatch(s or "", "([^,%s]+)") do table.insert(t, part) end
     return t
 end
 
@@ -54,31 +68,25 @@ local ENTITY_LIST = parse_csv_list(CFG.entity_names)
 
 local function is_tracked_entity(ent_name)
     if not ent_name or ent_name == "" then return false end
-    -- Mode liste de noms (prioritaire)
     if #ENTITY_LIST > 0 then
         if CFG.match_mode == "exact" then
-            for _, n in ipairs(ENTITY_LIST) do
-                if ent_name == n then return true end
-            end
+            for _, n in ipairs(ENTITY_LIST) do if ent_name == n then return true end end
             return false
-        else -- substring
-            for _, n in ipairs(ENTITY_LIST) do
-                if string.find(ent_name, n, 1, true) then return true end
-            end
+        else
+            for _, n in ipairs(ENTITY_LIST) do if string.find(ent_name, n, 1, true) then return true end end
             return false
         end
     end
-    -- Rétro-compat : filtre substring simple
     if CFG.legacy_filter ~= "" then
         return string.find(ent_name, CFG.legacy_filter, 1, true) ~= nil
     end
     return false
 end
 
--- === État par joueur ===
+-- État par joueur
 local player_state = {}
 
--- === Utilitaires HUD ===
+-- HUD utils
 local function compute_anchor(position, size_px, anchor, margin_px)
     local pos = { x = position.x, y = position.y }
     local off = { x = 0, y = 0 }
@@ -101,19 +109,15 @@ local function compute_anchor(position, size_px, anchor, margin_px)
         pos.x = 0; pos.y = 1; off.x = half + m; off.y = -(half + m)
     elseif anchor == "bottom-right" or anchor == "bottomright" then
         pos.x = 1; pos.y = 1; off.x = -(half + m); off.y = -(half + m)
-    else
-        -- center (par défaut) : ne rien changer
     end
     return pos, off
 end
 
 local function show_background(player, texture, size_px, posx, posy, src_px, anchor, margin_px)
     local name = player:get_player_name()
-    local st = player_state[name] or { markers = {} }
-    if st.bg_id then
-        player:hud_remove(st.bg_id)
-        st.bg_id = nil
-    end
+    local st = player_state[name] or { markers = {}, labels = {} }
+    if st.bg_id then player:hud_remove(st.bg_id); st.bg_id = nil end
+
     src_px = src_px or CFG.default_src_px
     local scale_ratio = (size_px / src_px)
     local pos, off = compute_anchor({x = posx, y = posy}, size_px, anchor or CFG.default_anchor, margin_px or CFG.default_margin_px)
@@ -133,16 +137,16 @@ local function show_background(player, texture, size_px, posx, posy, src_px, anc
     st.size_px = size_px
     st.src_px  = src_px
     st.active  = true
+    st.markers = st.markers or {}
+    st.labels  = st.labels  or {}
     player_state[name] = st
 end
 
-local function clear_markers(player, st)
+local function clear_markers_and_labels(player, st)
     st = st or player_state[player:get_player_name()]
-    if not st or not st.markers then return end
-    for _, id in ipairs(st.markers) do
-        player:hud_remove(id)
-    end
-    st.markers = {}
+    if not st then return end
+    if st.markers then for _, id in ipairs(st.markers) do player:hud_remove(id) end; st.markers = {} end
+    if st.labels  then for _, id in ipairs(st.labels)  do player:hud_remove(id) end; st.labels  = {} end
 end
 
 local function ensure_marker(player, st, idx, offset_px, dot_scale_ratio, texture)
@@ -165,18 +169,42 @@ local function ensure_marker(player, st, idx, offset_px, dot_scale_ratio, textur
     end
 end
 
-local function remove_extra_markers(player, st, used_count)
+local function ensure_label(player, st, idx, offset_px, text, color)
+    local id = st.labels[idx]
+    if not id then
+        id = player:hud_add({
+            type       = "text",
+            position   = st.bg_pos,
+            offset     = offset_px,
+            alignment  = { x = 0, y = 0 },
+            text       = text,
+            number     = color,
+            z_index    = 115,
+        })
+        st.labels[idx] = id
+    else
+        player:hud_change(id, "offset", offset_px)
+        player:hud_change(id, "text", text)
+        player:hud_change(id, "number", color)
+    end
+end
+
+local function remove_extra(player, st, used_count)
     for i = used_count + 1, #st.markers do
         local id = st.markers[i]
         if id then player:hud_remove(id) end
         st.markers[i] = nil
     end
+    for i = used_count + 1, #st.labels do
+        local id = st.labels[i]
+        if id then player:hud_remove(id) end
+        st.labels[i] = nil
+    end
 end
 
--- === Commande ===
 minetest.register_chatcommand("display_radar", {
     params = "[off | <texture.png> [size_px] [posx posy] [src_px] [anchor] [margin_px]]",
-    description = "Affiche/masque un radar HUD et marque en rouge les entités ciblées (rayon "..tostring(CFG.scan_radius).." nodes).",
+    description = "Affiche/masque un radar HUD avec points rouges et distance des NPC (rayon configurable).",
     func = function(name, param)
         local player = minetest.get_player_by_name(name)
         if not player then return false, "Joueur introuvable." end
@@ -187,7 +215,7 @@ minetest.register_chatcommand("display_radar", {
         if args[1] == "off" then
             local st = player_state[name]
             if st and st.bg_id then player:hud_remove(st.bg_id); st.bg_id = nil end
-            if st then clear_markers(player, st); st.active = false end
+            if st then clear_markers_and_labels(player, st); st.active = false end
             return true, "Radar masqué."
         end
 
@@ -214,12 +242,11 @@ minetest.register_chatcommand("display_radar", {
         end
 
         show_background(player, texture, size_px, posx, posy, src_px, anchor, margin)
-        return true, string.format("Radar '%s' affiché (%d px), ancre=%s. Cibles: %s (%s)",
-            texture, size_px, anchor, CFG.entity_names, CFG.match_mode)
+        return true, string.format("Radar '%s' affiché (%d px), ancre=%s. Labels distance: %s",
+            texture, size_px, anchor, tostring(CFG.show_distance_labels))
     end
 })
 
--- === Mise à jour périodique des points rouges ===
 local acc = 0
 minetest.register_globalstep(function(dtime)
     acc = acc + dtime
@@ -227,7 +254,6 @@ minetest.register_globalstep(function(dtime)
     acc = 0
 
     local R = CFG.scan_radius
-
     for _, player in ipairs(minetest.get_connected_players()) do
         local name = player:get_player_name()
         local st = player_state[name]
@@ -248,6 +274,7 @@ minetest.register_globalstep(function(dtime)
                         if opos then
                             local dx = opos.x - ppos.x
                             local dz = opos.z - ppos.z
+                            local dist = math.sqrt(dx*dx + dz*dz)
 
                             if CFG.rotate_with_yaw and yaw ~= 0 then
                                 local c, s = math.cos(-yaw), math.sin(-yaw)
@@ -256,18 +283,30 @@ minetest.register_globalstep(function(dtime)
                                 dx, dz = rx, rz
                             end
 
-                            if dx*dx + dz*dz <= R*R + 0.0001 then
+                            if dist <= R + 0.0001 then
                                 local offx = math.floor(dx * px_per_node + 0.5)
                                 local offy = math.floor((-dz) * px_per_node + 0.5)
+
                                 used = used + 1
+                                -- Point rouge
                                 ensure_marker(player, st, used, { x = st.bg_off.x + offx, y = st.bg_off.y + offy }, dot_ratio, "display_radar_dot_red.png")
+
+                                -- Label distance
+                                if CFG.show_distance_labels then
+                                    local label_off = {
+                                        x = st.bg_off.x + offx + CFG.label_dx_px,
+                                        y = st.bg_off.y + offy + CFG.label_dy_px,
+                                    }
+                                    local text = tostring(math.floor(dist + 0.5))
+                                    ensure_label(player, st, used, label_off, text, CFG.label_color)
+                                end
                             end
                         end
                     end
                 end
             end
 
-            remove_extra_markers(player, st, used)
+            remove_extra(player, st, used)
         end
     end
 end)
@@ -278,6 +317,6 @@ minetest.register_on_leaveplayer(function(player)
     local st = player_state[name]
     if not st then return end
     if st.bg_id then player:hud_remove(st.bg_id); st.bg_id = nil end
-    clear_markers(player, st)
+    clear_markers_and_labels(player, st)
     st.active = false
 end)
