@@ -1,0 +1,22 @@
+
+# Réglages par défaut du mod display_radar
+
+display_radar.default_texture (Texture par défaut) string npc_radar_bg.png
+display_radar.default_anchor (Ancre par défaut) enum left center,left,right,top,bottom,top-left,top-right,bottom-left,bottom-right
+display_radar.default_size_px (Taille radar par défaut en pixels) int 128 1 4096
+display_radar.default_src_px (Taille source du fond en pixels) int 128 1 8192
+display_radar.default_posx (Position X par défaut, 0..1) float 0.5 0 1
+display_radar.default_posy (Position Y par défaut, 0..1) float 0.5 0 1
+display_radar.default_margin_px (Marge par défaut depuis le bord, px) int 0 0 1000
+
+# Ciblage des entités
+display_radar.entity_names (Noms d'entités à suivre, CSV) string npc_wander:npc
+display_radar.match_mode (Mode de correspondance) enum exact exact,substring
+display_radar.entity_name_filter (Ancien filtre substring - rétro-compat) string
+
+# Scan & rendu
+display_radar.scan_radius (Rayon de scan autour du joueur, nodes) int 64 8 256
+display_radar.update_interval (Période d'actualisation, secondes) float 0.25 0.05 5
+display_radar.dot_size_px (Taille affichée du point rouge, px) int 6 1 64
+display_radar.dot_src_px (Taille source de la texture point, px) int 8 1 512
+display_radar.rotate_with_yaw (Le haut du radar suit l'orientation du joueur) bool false
